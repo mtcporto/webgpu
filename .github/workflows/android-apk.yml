@@ -49,7 +49,7 @@ jobs:
         working-directory: android
         run: |
           set -o pipefail
-          ./gradlew assembleDebug --no-daemon --stacktrace --info 2>&1 | tee ../gradle-build.log
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace --info 2>&1 | tee ../gradle-build.log
 
       - name: Collect APK
         run: |

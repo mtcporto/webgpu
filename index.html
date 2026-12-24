@@ -223,6 +223,9 @@
       color: var(--text);
     }
 
+    #p-text { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+    #p-pct { flex-shrink: 0; margin-left: 8px; }
+
     .bar-track {
       height: 5px;
       background: var(--surface3);
@@ -720,6 +723,7 @@ if (isNativeApp) document.getElementById('apk-download').hidden = true;
 
 // ── state ────────────────────────────────────────────────────────────────────
 let engine          = null;
+let nativeBackend   = null;
 let conversation     = null;
 let selectedId      = null;
 let generating      = false;
@@ -771,7 +775,7 @@ async function init() {
 async function detectSystem() {
   if (isNativeApp) {
     setDot("d-webgpu", "ok"); setVal("v-webgpu", "LiteRT-LM nativo");
-    setDot("d-gpu", "ok"); setVal("v-gpu", "GPU Android disponível");
+    setDot("d-gpu", "warn"); setVal("v-gpu", "GPU a verificar ao carregar");
     setDot("d-ram", "ok"); setVal("v-ram", "Android");
     setDot("d-cache", "ok"); setVal("v-cache", "Modelo nativo");
     webGpuReady = true;
@@ -925,6 +929,7 @@ function formatBytes(bytes) {
 }
 
 function setLoadProgress(title, detail, progress = null) {
+  $("p-text").style.color = "";
   $("p-text").textContent = title;
   $("p-sub").textContent = detail;
 
@@ -1029,12 +1034,15 @@ startBtn.addEventListener("click", async () => {
 
   try {
     if (isNativeApp) {
-      setLoadProgress("Preparando o LiteRT-LM nativo…", "O primeiro download pode levar alguns minutos.");
-      await NativeGemma.initialize({
+      nativeBackend = null;
+      setDot("d-gpu", "warn"); setVal("v-gpu", "Verificando GPU / CPU");
+      setLoadProgress("Preparando o LiteRT-LM nativo…", "O primeiro download pode levar alguns minutos. Se a GPU falhar, tentaremos a CPU.");
+      const result = await NativeGemma.initialize({
         modelId: model.id,
         modelUrl: model.nativeUrl,
       });
-      setLoadProgress("GPU Android pronta", "A conversa será aberta agora.", 100);
+      setNativeBackend(result.backend);
+      setLoadProgress(nativeBackend === "GPU" ? "GPU Android pronta" : "CPU Android pronta", "A conversa será aberta agora.", 100);
       switchToChat();
       return;
     }
@@ -1051,6 +1059,10 @@ startBtn.addEventListener("click", async () => {
     setLoadProgress("Modelo pronto", "A conversa será aberta agora.", 100);
     switchToChat();
   } catch (err) {
+    if (isNativeApp) {
+      nativeBackend = null;
+      setDot("d-gpu", "err"); setVal("v-gpu", "Modelo não inicializado");
+    }
     $("p-text").textContent = "Erro: " + (err.message || err);
     $("p-text").style.color = "var(--err)";
     startBtn.disabled = false;
@@ -1058,6 +1070,16 @@ startBtn.addEventListener("click", async () => {
     console.error("[LiteRT-LM] load error:", err);
   }
 });
+
+function setNativeBackend(backend) {
+  if (backend !== "GPU" && backend !== "CPU") throw new Error("Modo de execução nativo não reconhecido");
+  nativeBackend = backend;
+  setDot("d-gpu", backend === "GPU" ? "ok" : "warn");
+  setVal("v-gpu", backend === "GPU" ? "GPU Android em uso" : "CPU Android em uso");
+}
+function updateNativeChatLabel() {
+  $("h-sub").textContent = `LiteRT-LM nativo · ${nativeBackend} Android · 100% privado`;
+}
 
 // ── switch screens ────────────────────────────────────────────────────────────
 function switchToChat() {
@@ -1069,7 +1091,7 @@ function switchToChat() {
   $("h-model").textContent = friendlyName;
   $("h-sub").textContent   =
     isNativeApp
-      ? "LiteRT-LM nativo · GPU Android · 100% privado"
+      ? `LiteRT-LM nativo · ${nativeBackend} Android · 100% privado`
       : `WebGPU · ${(window._gpuLabel || "GPU Local").slice(0, 32)} · 100% privado`;
 
   $("user-input").disabled = false;
@@ -1077,7 +1099,7 @@ function switchToChat() {
   $("user-input").focus();
 
   addMsg("assistant",
-    `Olá! Sou o **${friendlyName}**, rodando diretamente no seu navegador com LiteRT-LM e WebGPU.\n\n` +
+    `Olá! Sou o **${friendlyName}**, rodando diretamente ${isNativeApp ? `no seu Android com LiteRT-LM e ${nativeBackend}` : "no seu navegador com LiteRT-LM e WebGPU"}.\n\n` +
     `Nada é enviado para servidores depois do download do modelo. Como posso ajudar?`
   );
 }
@@ -1217,11 +1239,30 @@ $("user-input").addEventListener("input", () => autoResize($("user-input")));
 $("btn-clear").addEventListener("click", async () => {
   if (isNativeApp) {
     if (!selectedId) return;
-    await NativeGemma.shutdown();
-    const model = MODELS.find(item => item.id === selectedId);
-    await NativeGemma.initialize({ modelId: model.id, modelUrl: model.nativeUrl });
-    $("messages").innerHTML = "";
-    addMsg("assistant", "Conversa limpa. Como posso ajudar?");
+    if (generating) return;
+    const preferCpu = nativeBackend === "CPU";
+    generating = true;
+    $("send-btn").disabled = true;
+    $("user-input").disabled = true;
+    try {
+      await NativeGemma.shutdown();
+      const model = MODELS.find(item => item.id === selectedId);
+      const result = await NativeGemma.initialize({ modelId: model.id, modelUrl: model.nativeUrl, preferCpu });
+      setNativeBackend(result.backend);
+      updateNativeChatLabel();
+      $("messages").innerHTML = "";
+      addMsg("assistant", "Conversa limpa. Como posso ajudar?");
+    } catch (err) {
+      nativeBackend = null;
+      setDot("d-gpu", "err"); setVal("v-gpu", "Modelo não inicializado");
+      $("h-sub").textContent = "Modelo não inicializado";
+      addMsg("assistant", "Não foi possível reiniciar o modelo. Volte à seleção de modelos e tente novamente.");
+      console.error("[LiteRT-LM] reset error:", err);
+    } finally {
+      generating = false;
+      $("send-btn").disabled = !nativeBackend;
+      $("user-input").disabled = !nativeBackend;
+    }
     return;
   }
 
@@ -1235,8 +1276,13 @@ $("btn-clear").addEventListener("click", async () => {
 });
 
 $("btn-back").addEventListener("click", async () => {
+  if (generating) return;
   if (!confirm("Descarregar o modelo atual e trocar? O modelo ficará no cache.")) return;
-  if (isNativeApp) await NativeGemma.shutdown();
+  if (isNativeApp) {
+    await NativeGemma.shutdown();
+    nativeBackend = null;
+    setDot("d-gpu", "warn"); setVal("v-gpu", "GPU a verificar ao carregar");
+  }
   if (engine) await engine.delete();
   engine       = null;
   conversation = null;
