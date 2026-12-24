@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-// Capacitor 5 expects tar's CommonJS default export. tar 7 exposes named
+// Capacitor 5 expects tar's CommonJS default export. modern tar exposes named
 // exports, so keep the security update and adapt the legacy CLI import.
 let manifestPath;
 try {

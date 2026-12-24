@@ -6,7 +6,7 @@ const path = require('node:path');
 const tar = require('tar');
 const { extractTemplate } = require('@capacitor/cli/dist/util/template');
 
-test('Capacitor 5 extracts templates using patched tar 7', async (t) => {
+test('Capacitor 5 extracts templates using patched tar', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'capacitor-tar-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const input = path.join(dir, 'input');
