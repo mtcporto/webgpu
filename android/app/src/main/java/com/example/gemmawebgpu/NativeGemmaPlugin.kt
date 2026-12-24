@@ -1,6 +1,7 @@
 package com.example.gemmawebgpu
 
 import android.content.Context
+import android.util.Log
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -41,27 +42,41 @@ class NativeGemmaPlugin : Plugin() {
             try {
                 closeEngine()
                 val modelFile = downloadModel(modelUrl, modelId)
-                val config = EngineConfig(
-                    modelPath = modelFile.absolutePath,
-                    backend = Backend.GPU(),
-                    cacheDir = requireContext().cacheDir.absolutePath,
-                )
-                val newEngine = Engine(config)
-                newEngine.initialize()
-                val newConversation = newEngine.createConversation(
-                    ConversationConfig(
-                        systemInstruction = Contents.of(
-                            "Você é um assistente prestativo e inteligente. " +
-                                "Responda sempre em português quando o usuário escrever em português. " +
-                                "Seja direto, claro e objetivo."
-                        )
+                val preferredCpu = call.getBoolean("preferCpu", false) == true
+                val initialized = initializeWithFallback(preferredCpu) { backend ->
+                    val config = EngineConfig(
+                        modelPath = modelFile.absolutePath,
+                        backend = if (backend == NativeBackend.GPU) Backend.GPU() else Backend.CPU(),
+                        cacheDir = requireContext().cacheDir.absolutePath,
                     )
-                )
-                engine = newEngine
-                conversation = newConversation
-                call.resolve(JSObject().put("backend", "GPU").put("modelPath", modelFile.absolutePath))
+                    val newEngine = Engine(config)
+                    try {
+                        newEngine.initialize()
+                        val newConversation = newEngine.createConversation(
+                            ConversationConfig(
+                                systemInstruction = Contents.of(
+                                    "Você é um assistente prestativo e inteligente. " +
+                                        "Responda sempre em português quando o usuário escrever em português. " +
+                                        "Seja direto, claro e objetivo."
+                                )
+                            )
+                        )
+                        Pair(newEngine, newConversation)
+                    } catch (failure: Exception) {
+                        // The engine can be partially initialized. Release what it owns before retry.
+                        try { newEngine.close() } catch (cleanup: Exception) {
+                            failure.addSuppressed(cleanup)
+                        }
+                        Log.w("NativeGemma", "Falha de inicialização em ${backend.name}", failure)
+                        throw failure
+                    }
+                }
+                engine = initialized.value.first
+                conversation = initialized.value.second
+                call.resolve(JSObject().put("backend", initialized.backend.name).put("modelPath", modelFile.absolutePath))
             } catch (error: Throwable) {
                 closeEngine()
+                Log.e("NativeGemma", "Não foi possível carregar o modelo", error)
                 reject(call, error)
             }
         }
