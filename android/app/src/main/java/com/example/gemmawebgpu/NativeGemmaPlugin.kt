@@ -47,7 +47,7 @@ class NativeGemmaPlugin : Plugin() {
                     val config = EngineConfig(
                         modelPath = modelFile.absolutePath,
                         backend = if (backend == NativeBackend.GPU) Backend.GPU() else Backend.CPU(),
-                        cacheDir = requireContext().cacheDir.absolutePath,
+                        cacheDir = File(requireContext().cacheDir, "litertlm-0.19.1").apply { mkdirs() }.absolutePath,
                     )
                     val newEngine = Engine(config)
                     try {
